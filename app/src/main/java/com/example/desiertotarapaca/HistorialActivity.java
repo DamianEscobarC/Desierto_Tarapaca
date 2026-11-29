@@ -336,13 +336,16 @@ public class HistorialActivity extends AppCompatActivity {
                 ));
                 headerCard.addView(tvTitulo);
 
+                boolean esArriendo = "Arriendo de baños".equalsIgnoreCase(item.tipoTrabajo);
+
                 TextView tvBadge = new TextView(this);
+
                 if (item.firmado) {
                     tvBadge.setText("✓ Completado");
                     tvBadge.setTextColor(Color.parseColor("#137333"));
                     tvBadge.setBackgroundColor(Color.parseColor("#E6F4EA"));
                 } else {
-                    tvBadge.setText("⏳ En Proceso");
+                    tvBadge.setText(esArriendo ? "⏳ Arriendo activo" : "⏳ En Proceso");
                     tvBadge.setTextColor(Color.parseColor("#B06000"));
                     tvBadge.setBackgroundColor(Color.parseColor("#FEF7E0"));
                 }
@@ -376,9 +379,11 @@ public class HistorialActivity extends AppCompatActivity {
                     card.addView(tvDesc);
                 }
 
-                if (!item.firmado) {
-                    AppCompatButton btnCompletar = new AppCompatButton(this);
-                    btnCompletar.setText("✓ Completar Trabajo");
+                    if (!item.firmado) {
+                        AppCompatButton btnCompletar = new AppCompatButton(this);
+                        btnCompletar.setText(esArriendo
+                                ? "Finalizar arriendo"
+                                : "✓ Completar Trabajo");
                     btnCompletar.setTextColor(Color.WHITE);
                     btnCompletar.setTextSize(12f);
                     btnCompletar.setTypeface(null, Typeface.BOLD);
@@ -390,22 +395,37 @@ public class HistorialActivity extends AppCompatActivity {
                     btnParams.setMargins(0, dpToPx(10), 0, 0);
                     btnCompletar.setLayoutParams(btnParams);
 
-                    btnCompletar.setOnClickListener(v -> {
-                        new AlertDialog.Builder(this)
-                                .setTitle("Completar Trabajo")
-                                .setMessage("¿Deseas marcar este servicio como completado? Los baños asignados volverán a estar Disponibles en bodega.")
-                                .setPositiveButton("Completar", (d, which) -> {
-                                    boolean ok = dbHelper.completarServicioYLiberarBanos(item.id, item.descripcion);
-                                    if (ok) {
-                                        Toast.makeText(this, "Trabajo completado y baños liberados a bodega", Toast.LENGTH_SHORT).show();
-                                        recargarDatos();
-                                    } else {
-                                        Toast.makeText(this, "Error al completar el trabajo", Toast.LENGTH_SHORT).show();
-                                    }
-                                })
-                                .setNegativeButton("Cancelar", null)
-                                .show();
-                    });
+                        btnCompletar.setOnClickListener(v -> {
+                            new AlertDialog.Builder(this)
+                                    .setTitle(esArriendo
+                                            ? "Finalizar arriendo"
+                                            : "Completar trabajo")
+                                    .setMessage(esArriendo
+                                            ? "¿Confirmas la devolución de los baños químicos? Los baños asociados volverán a estar disponibles en bodega."
+                                            : "¿Deseas marcar este servicio como completado?")
+                                    .setPositiveButton(esArriendo ? "Finalizar" : "Completar", (d, which) -> {
+                                        boolean ok = dbHelper.completarServicioYLiberarBanos(
+                                                item.id,
+                                                esArriendo ? item.descripcion : ""
+                                        );
+
+                                        if (ok) {
+                                            Toast.makeText(this,
+                                                    esArriendo
+                                                            ? "Arriendo finalizado y baños devueltos a bodega"
+                                                            : "Servicio completado",
+                                                    Toast.LENGTH_SHORT).show();
+
+                                            recargarDatos();
+                                        } else {
+                                            Toast.makeText(this,
+                                                    "Error al finalizar el servicio",
+                                                    Toast.LENGTH_SHORT).show();
+                                        }
+                                    })
+                                    .setNegativeButton("Cancelar", null)
+                                    .show();
+                        });
 
                     card.addView(btnCompletar);
                 }
@@ -416,32 +436,7 @@ public class HistorialActivity extends AppCompatActivity {
                     startActivity(intent);
                 });
 
-                card.setOnLongClickListener(v -> {
-                    String[] opciones = item.firmado
-                            ? new String[]{"Reabrir (Marcar como En Proceso)", "Editar Servicio"}
-                            : new String[]{"Marcar como Completado", "Editar Servicio"};
 
-                    new AlertDialog.Builder(this)
-                            .setTitle(item.numeroOt)
-                            .setItems(opciones, (dialog, which) -> {
-                                if (which == 0) {
-                                    if (item.firmado) {
-                                        dbHelper.actualizarServicio(item.id, item.numeroOt, item.faenaCliente, item.tipoTrabajo, item.descripcion, false);
-                                        Toast.makeText(this, "Servicio reabierto en proceso", Toast.LENGTH_SHORT).show();
-                                    } else {
-                                        dbHelper.completarServicioYLiberarBanos(item.id, item.descripcion);
-                                        Toast.makeText(this, "Servicio completado", Toast.LENGTH_SHORT).show();
-                                    }
-                                    recargarDatos();
-                                } else {
-                                    Intent intent = new Intent(HistorialActivity.this, RegistrarServicioActivity.class);
-                                    intent.putExtra("ID_SERVICIO", item.id);
-                                    startActivity(intent);
-                                }
-                            })
-                            .show();
-                    return true;
-                });
 
                 contenedorHistorial.addView(card);
             }

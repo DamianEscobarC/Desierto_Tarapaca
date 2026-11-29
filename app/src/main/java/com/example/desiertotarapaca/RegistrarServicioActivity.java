@@ -48,6 +48,7 @@ public class RegistrarServicioActivity extends AppCompatActivity {
     private long idServicioAEditar = -1;
     private String numeroOtActual = "";
     private long idTareaProgramada = -1;
+    private boolean servicioFirmadoOriginal = false;
 
     private String clienteSeleccionadoNombre = "";
     private double clienteLatitud = 0.0;
@@ -667,6 +668,10 @@ public class RegistrarServicioActivity extends AppCompatActivity {
             int idxCli = cursor.getColumnIndex(DbHelper.COL_CLIENTE);
             int idxTipo = cursor.getColumnIndex(DbHelper.COL_TIPO);
             int idxDesc = cursor.getColumnIndex(DbHelper.COL_DESCRIPCION);
+            int idxFirmado = cursor.getColumnIndex(DbHelper.COL_FIRMADO);
+
+            servicioFirmadoOriginal = idxFirmado != -1
+                    && cursor.getInt(idxFirmado) == 1;
 
             if (idxOt != -1) numeroOtActual = cursor.getString(idxOt);
             if (idxCli != -1) {
@@ -951,7 +956,7 @@ public class RegistrarServicioActivity extends AppCompatActivity {
                     tipo,
                     descripcionCompleta.toString().trim(),
                     fechaActual,
-                    false,
+                    !esArriendo,
                     precio,
                     metrosCubicos
             );
@@ -990,7 +995,7 @@ public class RegistrarServicioActivity extends AppCompatActivity {
                     clienteSeleccionadoNombre,
                     tipo,
                     descripcionCompleta.toString().trim(),
-                    false,
+                    servicioFirmadoOriginal,
                     precio,
                     metrosCubicos
             );
