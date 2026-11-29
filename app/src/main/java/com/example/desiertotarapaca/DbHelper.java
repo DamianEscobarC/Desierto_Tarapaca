@@ -14,6 +14,7 @@ public class DbHelper extends SQLiteOpenHelper {
     private static final String DATABASE_NAME = "DesiertoTarapaca.db";
     private static final int DATABASE_VERSION = 9;
     private final Context appContext;
+    private final FirebaseSyncHelper firebaseSync;
 
     public static final String TABLA_SERVICIOS = "servicios";
     public static final String COL_ID = "id";
@@ -77,6 +78,7 @@ public class DbHelper extends SQLiteOpenHelper {
     public DbHelper(Context context) {
         super(context, DATABASE_NAME, null, DATABASE_VERSION);
         this.appContext = context.getApplicationContext();
+        this.firebaseSync = new FirebaseSyncHelper(this);
     }
 
     @Override
@@ -116,6 +118,7 @@ public class DbHelper extends SQLiteOpenHelper {
                 COL_TAREA_DETALLES + " TEXT, " +
                 COL_TAREA_ID_SERVICIO + " INTEGER)";
         db.execSQL(crearTablaTareas);
+
         String crearTablaInventario = "CREATE TABLE " + TABLA_INVENTARIO + " (" +
                 COL_QUIM_ID + " INTEGER PRIMARY KEY AUTOINCREMENT, " +
                 COL_QUIM_NOMBRE + " TEXT, " +
@@ -179,9 +182,11 @@ public class DbHelper extends SQLiteOpenHelper {
         cv.put(COL_USER_CORREO, correo.toLowerCase().trim());
         cv.put(COL_USER_PASSWORD, PasswordUtils.generarHash(password));
         long resultado = db.insert(TABLA_USUARIOS, null, cv);
+        if (resultado != -1) {
+            firebaseSync.subirUsuario(nombre.trim(), correo, "Operador", "", "");
+        }
         return resultado != -1;
     }
-
 
     public boolean validarLogin(String correo, String password) {
         if (correo == null || password == null) {
@@ -207,13 +212,11 @@ public class DbHelper extends SQLiteOpenHelper {
                 return false;
             }
 
-
             if (passwordGuardada.startsWith("pbkdf2_sha1:")) {
                 return PasswordUtils.verificarPassword(
                         password, passwordGuardada
                 );
             }
-
 
             if (passwordGuardada.equals(password)) {
                 String hashNuevo = PasswordUtils.generarHash(password);
@@ -246,79 +249,6 @@ public class DbHelper extends SQLiteOpenHelper {
         }
     }
 
-
-    public long insertarServicio(String ot, String cliente, String tipo, String desc, String fecha, boolean firmado) {
-        SQLiteDatabase db = this.getWritableDatabase();
-        ContentValues cv = new ContentValues();
-        cv.put(COL_OT, ot);
-        cv.put(COL_CLIENTE, cliente);
-        cv.put(COL_TIPO, tipo);
-        cv.put(COL_DESCRIPCION, desc);
-        cv.put(COL_FECHA, fecha);
-        cv.put(COL_FIRMADO, firmado ? 1 : 0);
-        cv.put(COL_SINCRONIZADO, 0);
-        return db.insert(TABLA_SERVICIOS, null, cv);
-    }
-
-    public int actualizarServicio(long id, String ot, String cliente, String tipo, String desc, boolean firmado) {
-        SQLiteDatabase db = this.getWritableDatabase();
-        ContentValues cv = new ContentValues();
-        cv.put(COL_OT, ot);
-        cv.put(COL_CLIENTE, cliente);
-        cv.put(COL_TIPO, tipo);
-        cv.put(COL_DESCRIPCION, desc);
-        cv.put(COL_FIRMADO, firmado ? 1 : 0);
-        cv.put(COL_SINCRONIZADO, 0);
-        return db.update(TABLA_SERVICIOS, cv, COL_ID + "=?", new String[]{String.valueOf(id)});
-    }
-
-    public long insertarServicio(String ot, String cliente, String tipo, String desc, String fecha,
-                                 boolean firmado, long precio, double metrosCubicos) {
-        SQLiteDatabase db = this.getWritableDatabase();
-        ContentValues cv = new ContentValues();
-        cv.put(COL_OT, ot);
-        cv.put(COL_CLIENTE, cliente);
-        cv.put(COL_TIPO, tipo);
-        cv.put(COL_DESCRIPCION, desc);
-        cv.put(COL_FECHA, fecha);
-        cv.put(COL_FIRMADO, firmado ? 1 : 0);
-        cv.put(COL_SINCRONIZADO, 0);
-        cv.put(COL_PRECIO, precio);
-        cv.put(COL_METROS_CUBICOS, metrosCubicos);
-        return db.insert(TABLA_SERVICIOS, null, cv);
-    }
-
-    public int actualizarServicio(long id, String ot, String cliente, String tipo, String desc,
-                                  boolean firmado, long precio, double metrosCubicos) {
-        SQLiteDatabase db = this.getWritableDatabase();
-        ContentValues cv = new ContentValues();
-        cv.put(COL_OT, ot);
-        cv.put(COL_CLIENTE, cliente);
-        cv.put(COL_TIPO, tipo);
-        cv.put(COL_DESCRIPCION, desc);
-        cv.put(COL_FIRMADO, firmado ? 1 : 0);
-        cv.put(COL_SINCRONIZADO, 0);
-        cv.put(COL_PRECIO, precio);
-        cv.put(COL_METROS_CUBICOS, metrosCubicos);
-        return db.update(TABLA_SERVICIOS, cv, COL_ID + "=?", new String[]{String.valueOf(id)});
-    }
-
-    public boolean eliminarServicio(long id) {
-        SQLiteDatabase db = this.getWritableDatabase();
-        int filas = db.delete(TABLA_SERVICIOS, COL_ID + "=?", new String[]{String.valueOf(id)});
-        return filas > 0;
-    }
-
-    public Cursor obtenerTodosLosServicios() {
-        SQLiteDatabase db = this.getReadableDatabase();
-        return db.rawQuery("SELECT * FROM " + TABLA_SERVICIOS + " ORDER BY " + COL_ID + " DESC", null);
-    }
-
-    public Cursor obtenerServicioPorId(long id) {
-        SQLiteDatabase db = this.getReadableDatabase();
-        return db.rawQuery("SELECT * FROM " + TABLA_SERVICIOS + " WHERE " + COL_ID + " = ?", new String[]{String.valueOf(id)});
-    }
-
     public String obtenerNombreUsuario(String correo) {
         SQLiteDatabase db = this.getReadableDatabase();
         Cursor cursor = db.rawQuery("SELECT " + COL_USER_NOMBRE + " FROM " + TABLA_USUARIOS + " WHERE " + COL_USER_CORREO + " = ?", new String[]{correo.toLowerCase().trim()});
@@ -348,7 +278,81 @@ public class DbHelper extends SQLiteOpenHelper {
         cv.put(COL_USER_DIRECCION, direccion);
 
         int filas = db.update(TABLA_USUARIOS, cv, COL_USER_CORREO + " = ?", new String[]{correo.toLowerCase().trim()});
+        if (filas > 0) {
+            String nombre = obtenerNombreUsuario(correo);
+            firebaseSync.subirUsuario(nombre, correo, cargo, telefono, direccion);
+        }
         return filas > 0;
+    }
+
+    public long insertarServicio(String ot, String cliente, String tipo, String desc, String fecha, boolean firmado) {
+        return insertarServicio(ot, cliente, tipo, desc, fecha, firmado, 0, 0.0);
+    }
+
+    public int actualizarServicio(long id, String ot, String cliente, String tipo, String desc, boolean firmado) {
+        return actualizarServicio(id, ot, cliente, tipo, desc, firmado, 0, 0.0);
+    }
+
+    public long insertarServicio(String ot, String cliente, String tipo, String desc, String fecha,
+                                 boolean firmado, long precio, double metrosCubicos) {
+        SQLiteDatabase db = this.getWritableDatabase();
+        ContentValues cv = new ContentValues();
+        cv.put(COL_OT, ot);
+        cv.put(COL_CLIENTE, cliente);
+        cv.put(COL_TIPO, tipo);
+        cv.put(COL_DESCRIPCION, desc);
+        cv.put(COL_FECHA, fecha);
+        cv.put(COL_FIRMADO, firmado ? 1 : 0);
+        cv.put(COL_SINCRONIZADO, 0);
+        cv.put(COL_PRECIO, precio);
+        cv.put(COL_METROS_CUBICOS, metrosCubicos);
+        long id = db.insert(TABLA_SERVICIOS, null, cv);
+        if (id != -1) {
+            firebaseSync.subirServicio(id, ot, cliente, tipo, desc, fecha, firmado, precio, metrosCubicos);
+        }
+        return id;
+    }
+
+    public int actualizarServicio(long id, String ot, String cliente, String tipo, String desc,
+                                  boolean firmado, long precio, double metrosCubicos) {
+        SQLiteDatabase db = this.getWritableDatabase();
+        ContentValues cv = new ContentValues();
+        cv.put(COL_OT, ot);
+        cv.put(COL_CLIENTE, cliente);
+        cv.put(COL_TIPO, tipo);
+        cv.put(COL_DESCRIPCION, desc);
+        cv.put(COL_FIRMADO, firmado ? 1 : 0);
+        cv.put(COL_SINCRONIZADO, 0);
+        cv.put(COL_PRECIO, precio);
+        cv.put(COL_METROS_CUBICOS, metrosCubicos);
+        int filas = db.update(TABLA_SERVICIOS, cv, COL_ID + "=?", new String[]{String.valueOf(id)});
+        if (filas > 0) {
+            String fechaActual = "";
+            Cursor c = obtenerServicioPorId(id);
+            if (c != null && c.moveToFirst()) {
+                int idx = c.getColumnIndex(COL_FECHA);
+                if (idx != -1) fechaActual = c.getString(idx);
+                c.close();
+            }
+            firebaseSync.subirServicio(id, ot, cliente, tipo, desc, fechaActual, firmado, precio, metrosCubicos);
+        }
+        return filas;
+    }
+
+    public boolean eliminarServicio(long id) {
+        SQLiteDatabase db = this.getWritableDatabase();
+        int filas = db.delete(TABLA_SERVICIOS, COL_ID + "=?", new String[]{String.valueOf(id)});
+        return filas > 0;
+    }
+
+    public Cursor obtenerTodosLosServicios() {
+        SQLiteDatabase db = this.getReadableDatabase();
+        return db.rawQuery("SELECT * FROM " + TABLA_SERVICIOS + " ORDER BY " + COL_ID + " DESC", null);
+    }
+
+    public Cursor obtenerServicioPorId(long id) {
+        SQLiteDatabase db = this.getReadableDatabase();
+        return db.rawQuery("SELECT * FROM " + TABLA_SERVICIOS + " WHERE " + COL_ID + " = ?", new String[]{String.valueOf(id)});
     }
 
     public boolean insertarNuevaTarea(
@@ -374,18 +378,21 @@ public class DbHelper extends SQLiteOpenHelper {
 
         long resultado = db.insert(TABLA_TAREAS, null, cv);
 
-        if (resultado != -1 && !hora.isEmpty()) {
-            String nombreAviso = categoria.equals("INTERNA") ? titulo : cliente;
-            String actividadAviso = categoria.equals("INTERNA") ? titulo : tipo;
+        if (resultado != -1) {
+            firebaseSync.subirTarea(resultado, categoria, titulo, cliente, tipo, fecha, hora, detalles, "pendiente");
+            if (!hora.isEmpty()) {
+                String nombreAviso = categoria.equals("INTERNA") ? titulo : cliente;
+                String actividadAviso = categoria.equals("INTERNA") ? titulo : tipo;
 
-            AvisosTareas.programar(
-                    appContext,
-                    resultado,
-                    nombreAviso,
-                    actividadAviso,
-                    hora,
-                    fecha
-            );
+                AvisosTareas.programar(
+                        appContext,
+                        resultado,
+                        nombreAviso,
+                        actividadAviso,
+                        hora,
+                        fecha
+                );
+            }
         }
 
         return resultado != -1;
@@ -401,6 +408,7 @@ public class DbHelper extends SQLiteOpenHelper {
         cv.put(COL_TAREA_ESTADO, "pendiente");
         long resultado = db.insert(TABLA_TAREAS, null, cv);
         if (resultado != -1) {
+            firebaseSync.subirTarea(resultado, "SERVICIO_PROGRAMADO", "", cliente, tipo, fecha, hora, "", "pendiente");
             AvisosTareas.programar(appContext, resultado, cliente, tipo, hora, fecha);
         }
         return resultado != -1;
@@ -438,6 +446,7 @@ public class DbHelper extends SQLiteOpenHelper {
         cv.put(COL_TAREA_ESTADO, estado);
         int filas = db.update(TABLA_TAREAS, cv, COL_TAREA_ID + " = ?", new String[]{String.valueOf(id)});
         if (filas > 0) {
+            firebaseSync.subirTarea(id, "SERVICIO_PROGRAMADO", "", cliente, tipo, fecha, hora, "", estado);
             if ("Completada".equalsIgnoreCase(estado)) {
                 AvisosTareas.cancelar(appContext, id);
             } else {
@@ -452,7 +461,24 @@ public class DbHelper extends SQLiteOpenHelper {
         ContentValues cv = new ContentValues();
         cv.put(COL_TAREA_ESTADO, "Completada");
         int filas = db.update(TABLA_TAREAS, cv, COL_TAREA_ID + " = ?", new String[]{String.valueOf(idTarea)});
-        if (filas > 0) AvisosTareas.cancelar(appContext, idTarea);
+        if (filas > 0) {
+            AvisosTareas.cancelar(appContext, idTarea);
+            Cursor c = db.rawQuery("SELECT * FROM " + TABLA_TAREAS + " WHERE " + COL_TAREA_ID + " = ?", new String[]{String.valueOf(idTarea)});
+            if (c != null && c.moveToFirst()) {
+                firebaseSync.subirTarea(
+                        idTarea,
+                        c.getString(c.getColumnIndexOrThrow(COL_TAREA_CATEGORIA)),
+                        c.getString(c.getColumnIndexOrThrow(COL_TAREA_TITULO)),
+                        c.getString(c.getColumnIndexOrThrow(COL_TAREA_CLIENTE)),
+                        c.getString(c.getColumnIndexOrThrow(COL_TAREA_TIPO)),
+                        c.getString(c.getColumnIndexOrThrow(COL_TAREA_FECHA)),
+                        c.getString(c.getColumnIndexOrThrow(COL_TAREA_HORA)),
+                        c.getString(c.getColumnIndexOrThrow(COL_TAREA_DETALLES)),
+                        "Completada"
+                );
+                c.close();
+            }
+        }
         return filas > 0;
     }
 
@@ -479,6 +505,9 @@ public class DbHelper extends SQLiteOpenHelper {
         cv.put(COL_QUIM_STOCK, stock);
         cv.put(COL_QUIM_UNIDAD, unidad);
         long res = db.insert(TABLA_INVENTARIO, null, cv);
+        if (res != -1) {
+            firebaseSync.subirQuimico(res, nombre, tipo, stock, unidad);
+        }
         return res != -1;
     }
 
@@ -500,26 +529,34 @@ public class DbHelper extends SQLiteOpenHelper {
         cv.put(COL_QUIM_STOCK, stock);
         cv.put(COL_QUIM_UNIDAD, unidad);
         int filas = db.update(TABLA_INVENTARIO, cv, COL_QUIM_ID + " = ?", new String[]{String.valueOf(id)});
+        if (filas > 0) {
+            firebaseSync.subirQuimico(id, nombre, tipo, stock, unidad);
+        }
         return filas > 0;
     }
 
     public boolean consumirStockQuimico(long id, double cantidadUsada) {
         SQLiteDatabase db = this.getWritableDatabase();
 
-        Cursor cursor = db.rawQuery("SELECT " + COL_QUIM_STOCK + " FROM " + TABLA_INVENTARIO + " WHERE " + COL_QUIM_ID + " = ?", new String[]{String.valueOf(id)});
+        Cursor cursor = db.rawQuery("SELECT * FROM " + TABLA_INVENTARIO + " WHERE " + COL_QUIM_ID + " = ?", new String[]{String.valueOf(id)});
         if (cursor != null && cursor.moveToFirst()) {
-            double stockActual = cursor.getDouble(0);
+            double stockActual = cursor.getDouble(cursor.getColumnIndexOrThrow(COL_QUIM_STOCK));
+            String nombre = cursor.getString(cursor.getColumnIndexOrThrow(COL_QUIM_NOMBRE));
+            String tipo = cursor.getString(cursor.getColumnIndexOrThrow(COL_QUIM_TIPO));
+            String unidad = cursor.getString(cursor.getColumnIndexOrThrow(COL_QUIM_UNIDAD));
             cursor.close();
 
             double nuevoStock = stockActual - cantidadUsada;
 
             if (nuevoStock <= 0) {
                 int eliminados = db.delete(TABLA_INVENTARIO, COL_QUIM_ID + " = ?", new String[]{String.valueOf(id)});
+                if (eliminados > 0) firebaseSync.subirQuimico(id, nombre, tipo, 0, unidad);
                 return eliminados > 0;
             } else {
                 ContentValues cv = new ContentValues();
                 cv.put(COL_QUIM_STOCK, nuevoStock);
                 int filas = db.update(TABLA_INVENTARIO, cv, COL_QUIM_ID + " = ?", new String[]{String.valueOf(id)});
+                if (filas > 0) firebaseSync.subirQuimico(id, nombre, tipo, nuevoStock, unidad);
                 return filas > 0;
             }
         }
@@ -542,6 +579,9 @@ public class DbHelper extends SQLiteOpenHelper {
         cv.put(COL_CLI_LATITUD, latitud);
         cv.put(COL_CLI_LONGITUD, longitud);
         long res = db.insert(TABLA_CLIENTES, null, cv);
+        if (res != -1) {
+            firebaseSync.subirCliente(res, nombre.trim(), rut.trim(), faena.trim(), telefono.trim(), latitud, longitud);
+        }
         return res != -1;
     }
 
@@ -602,23 +642,36 @@ public class DbHelper extends SQLiteOpenHelper {
         ContentValues cv = new ContentValues();
         cv.put(COL_BANO_LATITUD, lat);
         cv.put(COL_BANO_LONGITUD, lng);
-        db.update(TABLA_BANOS, cv, COL_BANO_CODIGO + " = ?", new String[]{codigo});
+        int filas = db.update(TABLA_BANOS, cv, COL_BANO_CODIGO + " = ?", new String[]{codigo});
+        if (filas > 0) {
+            sincronizarBanoDesdeLocal(codigo);
+        }
     }
+
     public long insertarBano(String codigo, String tipoModelo, String estado) {
         SQLiteDatabase db = this.getWritableDatabase();
+        String codLimpio = codigo.trim().toUpperCase();
+        String tipoLimpio = tipoModelo != null ? tipoModelo.trim() : "Estándar";
+        String estadoLimpio = estado != null ? estado.trim() : "Disponible";
+
         ContentValues cv = new ContentValues();
-        cv.put(COL_BANO_CODIGO, codigo.trim().toUpperCase());
-        cv.put(COL_BANO_TIPO, tipoModelo != null ? tipoModelo.trim() : "Estándar");
+        cv.put(COL_BANO_CODIGO, codLimpio);
+        cv.put(COL_BANO_TIPO, tipoLimpio);
         cv.put(COL_BANO_CLIENTE, "En Bodega");
         cv.put(COL_BANO_FAENA, "Taller Central");
-        cv.put(COL_BANO_ESTADO, estado != null ? estado.trim() : "Disponible");
+        cv.put(COL_BANO_ESTADO, estadoLimpio);
         cv.put(COL_BANO_LATITUD, 0.0);
         cv.put(COL_BANO_LONGITUD, 0.0);
-        return db.insertWithOnConflict(TABLA_BANOS, null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+        long res = db.insertWithOnConflict(TABLA_BANOS, null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+        if (res != -1) {
+            firebaseSync.subirBano(codLimpio, tipoLimpio, "En Bodega", "Taller Central", estadoLimpio, 0.0, 0.0);
+        }
+        return res;
     }
 
     public int actualizarEstadoBano(String codigo, String nuevoEstado) {
         SQLiteDatabase db = this.getWritableDatabase();
+        String codLimpio = codigo.trim().toUpperCase();
         ContentValues cv = new ContentValues();
         cv.put(COL_BANO_ESTADO, nuevoEstado.trim());
         if (nuevoEstado.equalsIgnoreCase("Disponible") || nuevoEstado.equalsIgnoreCase("En Mantención")) {
@@ -627,7 +680,28 @@ public class DbHelper extends SQLiteOpenHelper {
             cv.put(COL_BANO_LATITUD, 0.0);
             cv.put(COL_BANO_LONGITUD, 0.0);
         }
-        return db.update(TABLA_BANOS, cv, COL_BANO_CODIGO + " = ?", new String[]{codigo.trim().toUpperCase()});
+        int filas = db.update(TABLA_BANOS, cv, COL_BANO_CODIGO + " = ?", new String[]{codLimpio});
+        if (filas > 0) {
+            sincronizarBanoDesdeLocal(codLimpio);
+        }
+        return filas;
+    }
+
+    private void sincronizarBanoDesdeLocal(String codigo) {
+        SQLiteDatabase db = this.getReadableDatabase();
+        Cursor c = db.rawQuery("SELECT * FROM " + TABLA_BANOS + " WHERE " + COL_BANO_CODIGO + " = ?", new String[]{codigo.trim().toUpperCase()});
+        if (c != null && c.moveToFirst()) {
+            firebaseSync.subirBano(
+                    c.getString(c.getColumnIndexOrThrow(COL_BANO_CODIGO)),
+                    c.getString(c.getColumnIndexOrThrow(COL_BANO_TIPO)),
+                    c.getString(c.getColumnIndexOrThrow(COL_BANO_CLIENTE)),
+                    c.getString(c.getColumnIndexOrThrow(COL_BANO_FAENA)),
+                    c.getString(c.getColumnIndexOrThrow(COL_BANO_ESTADO)),
+                    c.getDouble(c.getColumnIndexOrThrow(COL_BANO_LATITUD)),
+                    c.getDouble(c.getColumnIndexOrThrow(COL_BANO_LONGITUD))
+            );
+            c.close();
+        }
     }
 
     public Cursor obtenerTodosLosBanosInventario() {
@@ -645,6 +719,7 @@ public class DbHelper extends SQLiteOpenHelper {
         int filas = db.delete(TABLA_BANOS, COL_BANO_CODIGO + " = ?", new String[]{codigo.trim().toUpperCase()});
         return filas > 0;
     }
+
     public String obtenerSiguienteCodigoBano() {
         SQLiteDatabase db = this.getReadableDatabase();
         Cursor cursor = db.rawQuery("SELECT " + COL_BANO_CODIGO + " FROM " + TABLA_BANOS, null);
@@ -668,9 +743,11 @@ public class DbHelper extends SQLiteOpenHelper {
         int siguiente = maxNumero + 1;
         return String.format(java.util.Locale.US, "BP-%02d", siguiente);
     }
+
     public boolean completarServicioYLiberarBanos(long idServicio, String descripcionServicio) {
         SQLiteDatabase db = this.getWritableDatabase();
         db.beginTransaction();
+        List<String> banosLiberados = new ArrayList<>();
         try {
             ContentValues cv = new ContentValues();
             cv.put(COL_FIRMADO, 1);
@@ -686,13 +763,13 @@ public class DbHelper extends SQLiteOpenHelper {
                         for (String cod : codigos) {
                             String codigoLimpio = cod.trim().toUpperCase();
                             if (!codigoLimpio.isEmpty()) {
-                                // Volver a estado Disponible en Bodega
                                 ContentValues cvBano = new ContentValues();
                                 cvBano.put(COL_BANO_ESTADO, "Disponible");
                                 cvBano.put(COL_BANO_CLIENTE, "En Bodega");
                                 cvBano.put(COL_BANO_LATITUD, 0.0);
                                 cvBano.put(COL_BANO_LONGITUD, 0.0);
                                 db.update(TABLA_BANOS, cvBano, COL_BANO_CODIGO + " = ?", new String[]{codigoLimpio});
+                                banosLiberados.add(codigoLimpio);
                             }
                         }
                     }
@@ -700,6 +777,28 @@ public class DbHelper extends SQLiteOpenHelper {
             }
 
             db.setTransactionSuccessful();
+
+            if (filas > 0) {
+                Cursor c = db.rawQuery("SELECT * FROM " + TABLA_SERVICIOS + " WHERE " + COL_ID + " = ?", new String[]{String.valueOf(idServicio)});
+                if (c != null && c.moveToFirst()) {
+                    firebaseSync.subirServicio(
+                            idServicio,
+                            c.getString(c.getColumnIndexOrThrow(COL_OT)),
+                            c.getString(c.getColumnIndexOrThrow(COL_CLIENTE)),
+                            c.getString(c.getColumnIndexOrThrow(COL_TIPO)),
+                            c.getString(c.getColumnIndexOrThrow(COL_DESCRIPCION)),
+                            c.getString(c.getColumnIndexOrThrow(COL_FECHA)),
+                            true,
+                            c.getLong(c.getColumnIndexOrThrow(COL_PRECIO)),
+                            c.getDouble(c.getColumnIndexOrThrow(COL_METROS_CUBICOS))
+                    );
+                    c.close();
+                }
+                for (String codBano : banosLiberados) {
+                    sincronizarBanoDesdeLocal(codBano);
+                }
+            }
+
             return filas > 0;
         } finally {
             db.endTransaction();
